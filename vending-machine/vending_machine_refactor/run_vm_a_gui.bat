@@ -19,6 +19,7 @@ if not defined PYTHON_EXE (
 
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
+set "PYTHONPATH=%~dp0src;%PYTHONPATH%"
 if not exist "%~dp0data\vending_machine_vm_a.xlsx" (
     "%PYTHON_EXE%" "%~dp0scripts\bootstrap_three_machines.py"
 )

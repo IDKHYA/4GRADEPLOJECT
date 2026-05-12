@@ -15,7 +15,7 @@ from vending_machine.network.schemas import MachineEventEnvelope, RemoteCommandR
 
 
 class MachineNetworkWorker(threading.Thread):
-    def __init__(self, workbook_path: Path, interval_seconds: float = 2.0):
+    def __init__(self, workbook_path: Path, interval_seconds: float = 1.0):
         super().__init__(daemon=True, name=f"machine-network-worker:{workbook_path.stem}")
         self.workbook_path = workbook_path
         self.interval_seconds = interval_seconds

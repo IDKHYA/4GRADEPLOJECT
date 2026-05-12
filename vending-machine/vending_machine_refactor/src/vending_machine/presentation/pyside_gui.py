@@ -415,6 +415,10 @@ class DisplayPanel(QFrame):
         self.admin_btn.setStyleSheet("QPushButton{background:white; color:#0F172A; border-radius:16px; font-weight:900; font-size:15px; border:1px solid #CBD5E1;} QPushButton:hover{background:#F8FAFC;}")
         layout.addWidget(self.admin_btn)
 
+    def set_machine_id(self, machine_id: str) -> None:
+        label = f"관리자 모드   {machine_id}" if machine_id else "관리자 모드"
+        self.admin_btn.setText(label)
+
     def set_balance(self, balance: int):
         self.amount_label.setText(format_won(balance))
 
@@ -776,6 +780,12 @@ class SketchDisplayPanel(QFrame):
             "QPushButton:hover{background:#CCD8E5;}"
             "QPushButton:pressed{background:#B8C8D9;}"
         )
+        self.machine_id_label = QLabel("")
+        self.machine_id_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.machine_id_label.setStyleSheet(
+            "font-size:10px; font-weight:800; color:rgba(36,54,73,0.34); "
+            "letter-spacing:0px; border:none; background:transparent;"
+        )
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
@@ -813,9 +823,13 @@ class SketchDisplayPanel(QFrame):
 
         secret_row = QHBoxLayout()
         secret_row.setContentsMargins(0, 0, 2, 0)
+        secret_row.addWidget(self.machine_id_label, 1)
         secret_row.addStretch(1)
         secret_row.addWidget(self.admin_secret_btn, 0, Qt.AlignmentFlag.AlignRight)
         layout.addLayout(secret_row)
+
+    def set_machine_id(self, machine_id: str) -> None:
+        self.machine_id_label.setText(machine_id)
 
     def set_balance(self, balance: int):
         self.amount_label.setText(format_won(balance))
@@ -921,6 +935,58 @@ class AdminLoginDialog(QDialog):
         return self.password_edit.text()
 
 
+class PasswordChangeDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("관리자 비밀번호 변경")
+        self.setMinimumWidth(420)
+        self.setStyleSheet(
+            "QDialog{background:#F8FAFC;} QLabel{color:#0F172A;} "
+            "QLineEdit{min-height:42px; border:1px solid #CBD5E1; border-radius:12px; padding:0 12px; background:white;} "
+            "QPushButton{min-height:42px; border-radius:14px; font-weight:900; padding:0 16px;}"
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(14)
+
+        title = QLabel("새 관리자 비밀번호")
+        title.setStyleSheet("font-size:22px; font-weight:900;")
+        note = QLabel("자판기 관리자 모드에 사용할 새 비밀번호를 입력해 주세요.")
+        note.setWordWrap(True)
+        note.setStyleSheet("font-size:13px; font-weight:700; color:#64748B;")
+        layout.addWidget(title)
+        layout.addWidget(note)
+
+        self.new_password_edit = QLineEdit()
+        self.new_password_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.new_password_edit.setPlaceholderText("새 비밀번호")
+        self.confirm_password_edit = QLineEdit()
+        self.confirm_password_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.confirm_password_edit.setPlaceholderText("새 비밀번호 확인")
+        layout.addWidget(self.new_password_edit)
+        layout.addWidget(self.confirm_password_edit)
+
+        buttons = QHBoxLayout()
+        cancel_btn = QPushButton("취소")
+        cancel_btn.setStyleSheet("background:#E2E8F0; color:#0F172A;")
+        cancel_btn.clicked.connect(self.reject)
+        ok_btn = QPushButton("변경")
+        ok_btn.setStyleSheet("background:#0F172A; color:white;")
+        ok_btn.clicked.connect(self.accept)
+        buttons.addStretch(1)
+        buttons.addWidget(cancel_btn)
+        buttons.addWidget(ok_btn)
+        layout.addLayout(buttons)
+
+    @property
+    def new_password(self) -> str:
+        return self.new_password_edit.text().strip()
+
+    @property
+    def confirm_password(self) -> str:
+        return self.confirm_password_edit.text().strip()
+
+
 class ProductManageItem(QFrame):
     def __init__(self, product, edit_cb, refill_cb, minus_cb, plus_cb, parent=None):
         super().__init__(parent)
@@ -974,12 +1040,18 @@ class AdminDashboardDialog(QDialog):
         self.controller = controller
         self.image_resolver = image_resolver
         self.setWindowTitle("자판기 운영 센터")
-        self.resize(1280, 860)
+        self.resize(1180, 780)
+        self.setMinimumSize(860, 620)
         self.setStyleSheet(
-            "QDialog{background:#F3F6FB;} QTabWidget::pane{border:0;} QTabBar::tab{padding:10px 18px; border-radius:16px; background:white; margin-right:8px; font-weight:800;} QTabBar::tab:selected{background:#0F172A; color:white;}"
+            "QDialog{background:#F3F6FB;} QTabWidget::pane{border:0; margin-top:8px;}"
+            "QTabBar::tab{min-height:38px; padding:10px 24px; border-radius:18px; background:white; margin-right:10px; font-size:15px; font-weight:900; color:#0F172A;}"
+            "QTabBar::tab:selected{background:#0F172A; color:white;}"
         )
         root = QVBoxLayout(self)
+        root.setContentsMargins(18, 18, 18, 18)
+        root.setSpacing(14)
         header = QHBoxLayout()
+        header.setSpacing(10)
         title_box = QVBoxLayout()
         title = QLabel("ADMIN DASHBOARD")
         title.setStyleSheet("font-size:12px; font-weight:800; color:#2563EB;")
@@ -989,6 +1061,9 @@ class AdminDashboardDialog(QDialog):
         title_box.addWidget(subtitle)
         header.addLayout(title_box)
         header.addStretch(1)
+        self.header_status_label = QLabel("")
+        self.header_status_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.header_status_label.setStyleSheet("font-size:12px; font-weight:800; color:#64748B;")
         self.range_combo = QComboBox()
         self.range_combo.addItems(["오늘", "최근 7일", "최근 30일", "전체", "사용자 지정"])
         self.range_combo.currentTextChanged.connect(self.on_range_changed)
@@ -998,56 +1073,22 @@ class AdminDashboardDialog(QDialog):
         self.end_date.setDisplayFormat("yyyy-MM-dd")
         self.apply_btn = QPushButton("적용")
         self.apply_btn.clicked.connect(self.refresh_all)
-        header.addWidget(self.range_combo)
-        header.addWidget(self.start_date)
-        header.addWidget(self.end_date)
-        header.addWidget(self.apply_btn)
+        header.addWidget(self.header_status_label)
         root.addLayout(header)
-
-        overview = QHBoxLayout()
-        self.admin_insight_cards = [
-            StatCard("오늘 순매출", THEME["navy"], inverted=True),
-            StatCard("베스트셀러"),
-            StatCard("보유 현금"),
-            StatCard("저재고 상품"),
-        ]
-        card_wrap = QHBoxLayout()
-        for card in self.admin_insight_cards:
-            card_wrap.addWidget(card)
-        overview.addLayout(card_wrap, 3)
-
-        security_box = QGroupBox("보안 설정")
-        security_box.setStyleSheet("QGroupBox{font-size:15px; font-weight:900; color:#0F172A; background:white; border-radius:22px; margin-top:10px; padding-top:14px;} QGroupBox::title{subcontrol-origin:margin; left:18px; padding:0 6px;}")
-        security_layout = QVBoxLayout(security_box)
-        security_note = QLabel("관리자 비밀번호를 변경할 수 있습니다.")
-        security_note.setStyleSheet("color:#64748B; font-size:12px; font-weight:700;")
-        self.new_password_edit = QLineEdit()
-        self.new_password_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.new_password_edit.setPlaceholderText("새 비밀번호")
-        self.confirm_password_edit = QLineEdit()
-        self.confirm_password_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.confirm_password_edit.setPlaceholderText("새 비밀번호 확인")
-        self.change_password_btn = QPushButton("비밀번호 변경")
-        self.change_password_btn.setMinimumHeight(44)
-        self.change_password_btn.setStyleSheet("QPushButton{background:#0F172A; color:white; border-radius:14px; font-weight:900; padding:0 14px;} QPushButton:hover{background:#1F2937;}")
-        self.change_password_btn.clicked.connect(self._handle_change_password)
-        security_layout.addWidget(security_note)
-        security_layout.addWidget(self.new_password_edit)
-        security_layout.addWidget(self.confirm_password_edit)
-        security_layout.addWidget(self.change_password_btn)
-        overview.addWidget(security_box, 2)
-        root.addLayout(overview)
 
         self.tabs = QTabWidget()
         root.addWidget(self.tabs, 1)
 
+        self.status_tab = QWidget()
         self.report_tab = QWidget()
         self.product_tab = QWidget()
         self.cash_tab = QWidget()
+        self.tabs.addTab(self.status_tab, "상태 정보")
         self.tabs.addTab(self.report_tab, "통계")
         self.tabs.addTab(self.product_tab, "상품 관리")
         self.tabs.addTab(self.cash_tab, "현금 관리")
 
+        self._build_status_tab()
         self._build_report_tab()
         self._build_product_tab()
         self._build_cash_tab()
@@ -1086,38 +1127,127 @@ class AdminDashboardDialog(QDialog):
         self.end_date.setDate(QDate(end.year, end.month, end.day))
 
     def refresh_all(self):
-        self._refresh_admin_insights()
+        self._refresh_header_status()
+        self._refresh_status_tab()
         self._refresh_report_tab()
         self._refresh_product_tab()
         self._refresh_cash_tab()
 
-    def _refresh_admin_insights(self):
-        today = date.today()
-        report = self.controller.report_service
+    def _refresh_header_status(self):
         state, _ = self.controller.load()
-        summary = report.summary(today, today)
-        cash_total = state.cash_inventory.total_amount()
-        low_stock_count = len(report.low_stock_products(threshold=2))
-        values = [
-            (format_won(summary["net_sales"]), f"오늘 판매 {summary['sales_count']}건"),
-            (summary["best_seller"], "오늘 가장 많이 팔린 음료"),
-            (format_won(cash_total), "내부 현금 재고"),
-            (f"{low_stock_count}개", "재고 2개 이하 상품"),
+        status = self._machine_status_summary(state)
+        self.header_status_label.setText(f"{status['machine_id']} · {status['server_id']}")
+
+    def _machine_status_summary(self, state) -> dict[str, str]:
+        workbook = self.controller.workbook_path.resolve()
+        queue_path = workbook.with_suffix(".network_queue.json")
+        machine_id = str(state.config.get("machine_id") or workbook.stem).strip()
+        server_id = str(state.config.get("server_id") or "-").strip()
+        api_url = str(state.config.get("server_api_base_url") or "서버 주소 없음").strip()
+        network_enabled = str(state.config.get("network_enabled") or "").strip().upper()
+        workbook_state = "정상" if workbook.exists() else "파일 없음"
+        queue_count = "0건"
+        if queue_path.exists():
+            try:
+                import json
+
+                rows = json.loads(queue_path.read_text(encoding="utf-8") or "[]")
+                queue_count = f"{len(rows)}건"
+            except Exception:
+                queue_count = "확인 필요"
+        if network_enabled not in {"Y", "YES", "TRUE", "1", "ON"}:
+            api_url = f"{api_url} · 네트워크 비활성"
+        return {
+            "machine_id": machine_id,
+            "server_id": server_id or "-",
+            "server_api_base_url": api_url,
+            "workbook_state": workbook_state,
+            "workbook_path": workbook.name,
+            "queue_count": queue_count,
+            "queue_path": queue_path.name,
+        }
+
+    def _make_scroll_layout(self, tab: QWidget) -> QVBoxLayout:
+        tab_layout = QVBoxLayout(tab)
+        tab_layout.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea{background:transparent; border:none;}")
+        container = QWidget()
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(4, 4, 10, 10)
+        layout.setSpacing(14)
+        scroll.setWidget(container)
+        tab_layout.addWidget(scroll)
+        return layout
+
+    def _build_status_tab(self):
+        layout = self._make_scroll_layout(self.status_tab)
+        self.status_cards = [
+            StatCard("자판기", THEME["navy"], inverted=True),
+            StatCard("담당 서버"),
+            StatCard("Excel 무결성"),
+            StatCard("전송 대기"),
         ]
-        for card, (value, caption) in zip(self.admin_insight_cards, values):
-            card.set_value(value, caption)
+        card_grid = QGridLayout()
+        card_grid.setSpacing(12)
+        for idx, card in enumerate(self.status_cards):
+            card_grid.addWidget(card, idx // 2, idx % 2)
+        layout.addLayout(card_grid)
+
+        self.settings_status_table = QTableWidget(0, 2)
+        self.settings_status_table.setHorizontalHeaderLabels(["항목", "상태"])
+        self.settings_status_table.horizontalHeader().setStretchLastSection(True)
+        self.settings_status_table.verticalHeader().setVisible(False)
+        self.settings_status_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.settings_status_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self.settings_status_table.setAlternatingRowColors(True)
+        self.settings_status_table.setStyleSheet(
+            "QTableWidget{background:white; border:none; gridline-color:#E2E8F0; font-size:13px;}"
+            "QHeaderView::section{background:#F8FAFC; border:none; padding:8px; font-weight:900; color:#334155;}"
+            "QTableWidget::item{padding:8px; color:#0F172A;}"
+        )
+        layout.addWidget(self._chart_box("상세 상태", self.settings_status_table), 1)
+
+        security_box = QGroupBox("보안")
+        security_box.setStyleSheet("QGroupBox{font-size:15px; font-weight:900; color:#0F172A; background:white; border-radius:18px; margin-top:10px; padding-top:14px;} QGroupBox::title{subcontrol-origin:margin; left:18px; padding:0 6px;}")
+        security_layout = QHBoxLayout(security_box)
+        security_note = QLabel("관리자 비밀번호는 별도 창에서 변경합니다.")
+        security_note.setStyleSheet("color:#64748B; font-size:13px; font-weight:700;")
+        self.change_password_btn = QPushButton("비밀번호 변경")
+        self.change_password_btn.setFixedHeight(38)
+        self.change_password_btn.setStyleSheet("QPushButton{background:#0F172A; color:white; border-radius:12px; font-weight:900; padding:0 14px;} QPushButton:hover{background:#1F2937;}")
+        self.change_password_btn.clicked.connect(self._handle_change_password)
+        security_layout.addWidget(security_note, 1)
+        security_layout.addWidget(self.change_password_btn, 0)
+        layout.addWidget(security_box)
+        layout.addStretch(1)
 
     def _build_report_tab(self):
-        layout = QVBoxLayout(self.report_tab)
+        layout = self._make_scroll_layout(self.report_tab)
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(10)
+        filter_label = QLabel("기간")
+        filter_label.setStyleSheet("font-size:13px; font-weight:900; color:#334155;")
+        filter_row.addWidget(filter_label)
+        filter_row.addWidget(self.range_combo)
+        filter_row.addWidget(self.start_date)
+        filter_row.addWidget(self.end_date)
+        filter_row.addWidget(self.apply_btn)
+        filter_row.addStretch(1)
+        layout.addLayout(filter_row)
+
         self.summary_cards = [
             StatCard("순매출", THEME["navy"], inverted=True),
             StatCard("판매 건수"),
             StatCard("평균 객단가"),
             StatCard("베스트셀러"),
         ]
-        cards = QHBoxLayout()
-        for card in self.summary_cards:
-            cards.addWidget(card)
+        cards = QGridLayout()
+        cards.setSpacing(12)
+        for idx, card in enumerate(self.summary_cards):
+            cards.addWidget(card, idx // 2, idx % 2)
         layout.addLayout(cards)
 
         chart_grid = QGridLayout()
@@ -1144,28 +1274,32 @@ class AdminDashboardDialog(QDialog):
         bottom.addWidget(self._chart_box("최근 판매 내역", self.recent_table), 2)
         bottom.addWidget(self._chart_box("저재고 알림", self.low_stock_list), 1)
         layout.addLayout(bottom)
+        layout.addStretch(1)
 
     def _build_product_tab(self):
-        layout = QVBoxLayout(self.product_tab)
+        layout = self._make_scroll_layout(self.product_tab)
         note = QLabel("상품명, 가격, 최대 재고, 표시 슬롯과 이미지 경로를 수정할 수 있습니다.")
         note.setStyleSheet("color:#64748B; font-size:13px; font-weight:700;")
         layout.addWidget(note)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
         container = QWidget()
         self.product_list_layout = QVBoxLayout(container)
         self.product_list_layout.setSpacing(12)
         self.product_list_layout.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea{background:transparent; border:none;}")
         scroll.setWidget(container)
         layout.addWidget(scroll, 1)
 
     def _build_cash_tab(self):
-        layout = QVBoxLayout(self.cash_tab)
-        top = QHBoxLayout()
+        layout = self._make_scroll_layout(self.cash_tab)
+        top = QGridLayout()
+        top.setSpacing(12)
         self.cash_total_card = StatCard("보유 현금", THEME["navy"], inverted=True)
-        self.coin_mix_card = StatCard("沅뚯쥌 援ъ꽦")
-        top.addWidget(self.cash_total_card)
-        top.addWidget(self.coin_mix_card)
+        self.coin_mix_card = StatCard("권종 구성")
+        top.addWidget(self.cash_total_card, 0, 0)
+        top.addWidget(self.coin_mix_card, 0, 1)
         layout.addLayout(top)
         self.cash_pie_chart = self._empty_chart_view()
         layout.addWidget(self._chart_box("현금 권종 비중", self.cash_pie_chart), 1)
@@ -1186,6 +1320,7 @@ class AdminDashboardDialog(QDialog):
         self.cash_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.cash_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         layout.addWidget(self._chart_box("현금 재고", self.cash_table), 1)
+        layout.addStretch(1)
 
     def _chart_box(self, title: str, widget: QWidget) -> QGroupBox:
         box = QGroupBox(title)
@@ -1256,6 +1391,40 @@ class AdminDashboardDialog(QDialog):
             values = [format_won(denom), str(cash.counts[denom]), str(cash.min_keep.get(denom, 0)), str(cash.max_capacity.get(denom, 0))]
             for col_idx, value in enumerate(values):
                 self.cash_table.setItem(row_idx, col_idx, QTableWidgetItem(value))
+
+    def _refresh_status_tab(self):
+        if not hasattr(self, "settings_status_table"):
+            return
+        state, _ = self.controller.load()
+        summary = self._machine_status_summary(state)
+        workbook = self.controller.workbook_path.resolve()
+        queue_path = workbook.with_suffix(".network_queue.json")
+        meta_path = queue_path.with_suffix(queue_path.suffix + ".meta")
+        if hasattr(self, "status_cards"):
+            status_values = [
+                (summary["machine_id"], "현재 관리자 화면 대상"),
+                (summary["server_id"], summary["server_api_base_url"]),
+                (summary["workbook_state"], workbook.name),
+                (summary["queue_count"], queue_path.name),
+            ]
+            for card, (value, caption) in zip(self.status_cards, status_values):
+                card.set_value(value, caption)
+        rows = [
+            ("자판기 ID", summary["machine_id"]),
+            ("담당 서버", summary["server_id"]),
+            ("서버 API", summary["server_api_base_url"]),
+            ("Excel 파일", str(workbook)),
+            ("Excel 무결성", summary["workbook_state"]),
+            ("네트워크 큐 파일", str(queue_path)),
+            ("전송 대기 이벤트", summary["queue_count"]),
+            ("큐 메타 파일", "정상" if meta_path.exists() else "없음"),
+        ]
+        self.settings_status_table.setRowCount(0)
+        for row_idx, (key, value) in enumerate(rows):
+            self.settings_status_table.insertRow(row_idx)
+            self.settings_status_table.setItem(row_idx, 0, QTableWidgetItem(key))
+            self.settings_status_table.setItem(row_idx, 1, QTableWidgetItem(value))
+        self.settings_status_table.resizeRowsToContents()
 
     def _set_daily_sales_chart(self, rows):
         chart = QChart()
@@ -1437,8 +1606,11 @@ class AdminDashboardDialog(QDialog):
         self.refresh_all()
 
     def _handle_change_password(self):
-        new_password = self.new_password_edit.text().strip()
-        confirm_password = self.confirm_password_edit.text().strip()
+        dialog = PasswordChangeDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        new_password = dialog.new_password
+        confirm_password = dialog.confirm_password
         if not new_password:
             QMessageBox.warning(self, "입력 필요", "새 비밀번호를 입력해 주세요")
             return
@@ -1450,8 +1622,6 @@ class AdminDashboardDialog(QDialog):
         except Exception as exc:
             QMessageBox.warning(self, "변경 실패", str(exc))
             return
-        self.new_password_edit.clear()
-        self.confirm_password_edit.clear()
         QMessageBox.information(self, "변경 완료", "관리자 비밀번호가 변경되었습니다.")
 
 
@@ -1460,9 +1630,11 @@ class VendingMachineWindow(QMainWindow):
         super().__init__()
         self.controller = BackendController(workbook_path)
         self.image_resolver = ImageResolver(workbook_path)
+        state, _ = self.controller.load()
+        self.machine_id = self._resolve_machine_id(state)
         self.machine_paused = False
         self.money_buttons: list[QPushButton] = []
-        self.setWindowTitle("자동판매기 · PySide6")
+        self.setWindowTitle(f"음료수 자판기 · {self.machine_id}")
         self.resize(1560, 980)
         self.setStyleSheet("QMainWindow{background:#A7D5FF;} QWidget{font-family:'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR';}")
         self._build_ui()
@@ -1506,14 +1678,18 @@ class VendingMachineWindow(QMainWindow):
         )
         hlay = QVBoxLayout(header)
         hlay.setContentsMargins(26, 18, 26, 18)
-        title = QLabel("자동판매기")
+        title = QLabel("음료수 자판기")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet("font-size:42px; font-weight:900;")
-        sub = QLabel("Premium Smart Vending Interface 쨌 PySide6")
+        sub = QLabel("Premium Smart Vending Interface · PySide6")
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sub.setStyleSheet("font-size:14px; font-weight:700; color:#DBEAFE;")
+        machine_badge = QLabel(self.machine_id)
+        machine_badge.setAlignment(Qt.AlignmentFlag.AlignRight)
+        machine_badge.setStyleSheet("font-size:11px; font-weight:800; color:rgba(255,255,255,0.42);")
         hlay.addWidget(title)
         hlay.addWidget(sub)
+        hlay.addWidget(machine_badge)
         machine_layout.addWidget(header)
 
         body = QHBoxLayout()
@@ -1555,6 +1731,7 @@ class VendingMachineWindow(QMainWindow):
         body.addWidget(left, 1)
 
         self.display_panel = DisplayPanel()
+        self.display_panel.set_machine_id(self.machine_id)
         body.addWidget(self.display_panel)
         machine_layout.addLayout(body)
         root.addWidget(machine_wrap, 1)
@@ -1578,9 +1755,15 @@ class VendingMachineWindow(QMainWindow):
         state, session = self.controller.load()
         self.state = state
         self.session = session
+        self.machine_id = self._resolve_machine_id(state)
+        self.setWindowTitle(f"음료수 자판기 · {self.machine_id}")
+        self.display_panel.set_machine_id(self.machine_id)
         self.display_panel.set_balance(session.inserted_total)
         self._refresh_money_buttons()
         self._render_products()
+
+    def _resolve_machine_id(self, state) -> str:
+        return str(state.config.get("machine_id") or self.controller.workbook_path.stem).strip()
 
     def _render_products(self):
         while self.slot_grid.count():
@@ -1740,6 +1923,8 @@ class SketchVendingMachineWindow(QMainWindow):
         super().__init__()
         self.controller = BackendController(workbook_path)
         self.image_resolver = ImageResolver(workbook_path)
+        state, _ = self.controller.load()
+        self.machine_id = self._resolve_machine_id(state)
         self.machine_paused = False
         self.money_buttons: list[QPushButton] = []
         self._admin_click_streak = 0
@@ -1748,7 +1933,7 @@ class SketchVendingMachineWindow(QMainWindow):
         self._admin_click_reset_timer.setSingleShot(True)
         self._admin_click_reset_timer.timeout.connect(self._reset_admin_click_streak)
 
-        self.setWindowTitle("자동판매기 · PySide6")
+        self.setWindowTitle(f"음료수 자판기 · {self.machine_id}")
         self.resize(1440, 860)
         self.setStyleSheet(
             "QMainWindow{background:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #C8E2F8, stop:0.72 #9CC6EA, stop:1 #7BB0DE);}"
@@ -1800,11 +1985,18 @@ class SketchVendingMachineWindow(QMainWindow):
         header_layout = QVBoxLayout(header)
         header_layout.setContentsMargins(18, 18, 18, 18)
 
-        title = QLabel("자동판매기")
+        title = QLabel("음료수 자판기")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet("font-size:54px; font-weight:900; color:white; border:none; background:transparent;")
+        self.machine_badge = QLabel(self.machine_id)
+        self.machine_badge.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.machine_badge.setStyleSheet(
+            "font-size:12px; font-weight:800; color:rgba(255,255,255,0.38); "
+            "border:none; background:transparent;"
+        )
         header_layout.addStretch(1)
         header_layout.addWidget(title)
+        header_layout.addWidget(self.machine_badge)
         header_layout.addStretch(1)
         outer_layout.addWidget(header)
 
@@ -1857,6 +2049,7 @@ class SketchVendingMachineWindow(QMainWindow):
         body.addWidget(left_wrap, 5)
 
         self.display_panel = SketchDisplayPanel()
+        self.display_panel.set_machine_id(self.machine_id)
         body.addWidget(self.display_panel, 2)
 
         body.setStretch(0, 5)
@@ -1901,9 +2094,16 @@ class SketchVendingMachineWindow(QMainWindow):
         state, session = self.controller.load()
         self.state = state
         self.session = session
+        self.machine_id = self._resolve_machine_id(state)
+        self.setWindowTitle(f"음료수 자판기 · {self.machine_id}")
+        self.machine_badge.setText(self.machine_id)
+        self.display_panel.set_machine_id(self.machine_id)
         self.display_panel.set_balance(session.inserted_total)
         self._refresh_money_buttons()
         self._render_products()
+
+    def _resolve_machine_id(self, state) -> str:
+        return str(state.config.get("machine_id") or self.controller.workbook_path.stem).strip()
 
     def _render_products(self):
         while self.slot_grid.count():

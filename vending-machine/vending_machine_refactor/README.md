@@ -1,541 +1,597 @@
-﻿# 자판기 네트워크 통합 시스템
+# 자판기 네트워크 통합 관리 시스템
 
-## 1. 프로젝트 개요
-이 프로젝트는 Excel 기반 자판기 관리 프로그램을 `자판기 3대 + 서버 2대` 구조의 네트워크 통합 시스템으로 확장한 버전입니다. 각 자판기는 로컬 Excel을 자체 저장소로 유지하고, 판매/환불/재고/관리자 작업 등의 이벤트를 서버로 전송합니다. 서버는 자판기 상태, 통계, 알림, 원격 명령을 통합 관리하며, `server1`과 `server2`는 TCP 소켓으로 실시간 동기화됩니다.
+Excel 기반 단일 자판기 관리 프로그램을 `자판기 3대 + 통합 서버 2대` 구조로 확장한 네트워크 프로그래밍 프로젝트입니다.  
+자판기는 로컬 Excel 파일을 저장소로 사용하고, 판매/환불/재고/관리자 작업 이벤트를 서버로 전송합니다. 서버는 자판기 상태, 재고, 매출 통계, 알림, 원격 명령을 관리하며, 두 서버는 TCP 소켓으로 이벤트를 실시간 동기화합니다.
 
-현재 구현 목표는 다음 요구사항을 충족하는 것입니다.
-- 자판기 3대와 서버 2대 구성
-- 자판기 로컬 관리자와 서버 관리자 동시 지원
-- 자판기와 서버 간 이벤트 전송
-- 서버 간 실시간 데이터 동기화
-- 자판기별 실시간 재고 파악
-- 일별/월별 매출 통계 제공
-- 저재고 / 품절 알림 제공
-- 음료 이름 변경을 로컬과 원격 모두 지원
-- 담당 서버 변경을 서버 관리자에서 원격 지원
-- 멀티스레드 사용이 코드 수준에서 명확하게 드러남
+## 핵심 특징
 
----
+- 자판기 3대(`VM-A`, `VM-B`, `VM-C`) 독립 실행
+- 서버 2대(`server1`, `server2`) 이중 구성
+- 자판기 로컬 저장소: Excel
+- 서버 저장소: SQLite
+- 자판기 -> 서버: FastAPI HTTP JSON 이벤트 전송
+- 서버 -> 서버: TCP Socket 기반 이벤트 동기화
+- TCP 패킷 구조: `4바이트 길이 헤더 + UTF-8 JSON 본문`
+- SHA-256 checksum으로 서버 간 동기화 패킷 검증
+- 클라이언트 연결별 멀티스레드 처리
+- 소켓 timeout, 최대 패킷 크기 제한, framed ACK 적용
+- 네트워크 실패 시 자판기별 큐 파일에 이벤트 보관 후 재전송
+- 서버 관리자 웹 UI 제공
+- 원격 상품명 변경, 담당 서버 변경 명령 지원
+- 저재고/품절 알림, 일별/월별 매출 통계 지원
+- 구매/투입 UI는 서버 응답을 기다리지 않고 즉시 반영
+- 서버 전송은 백그라운드 네트워크 워커가 비동기로 처리
 
-## 2. 현재 시스템 구성
+## 시스템 구조
 
-### 2.1 서버 구성
-현재 서버는 2대로 구성됩니다.
-- `server1`
-- `server2`
-
-기본 실행 포트는 다음과 같습니다.
-- `server1` API: `http://127.0.0.1:8001`
-- `server2` API: `http://127.0.0.1:8002`
-- `server1` TCP 동기화 포트: `127.0.0.1:9101`
-- `server2` TCP 동기화 포트: `127.0.0.1:9102`
-
-실행 파일:
-- `run_network_servers.bat`
-- `run_server1.bat`
-- `run_server2.bat`
-
-### 2.2 자판기 구성
-현재 시연 기준 자판기는 3대입니다.
-- `VM-A`
-- `VM-B`
-- `VM-C`
-
-기본 연결 구조:
-- `VM-A -> server1`
-- `VM-B -> server1`
-- `VM-C -> server2`
-
-실행 파일:
-- `run_vm_a_gui.bat`
-- `run_vm_b_gui.bat`
-- `run_vm_c_gui.bat`
-
-워크북 생성 스크립트:
-- `scripts/bootstrap_three_machines.py`
-
-### 2.3 전체 네트워크 구조
 ```text
-[VM-A] -- FastAPI / JSON --> [server1] -- TCP Socket Sync --> [server2]
-[VM-B] -- FastAPI / JSON --> [server1] -- TCP Socket Sync --> [server2]
-[VM-C] -- FastAPI / JSON --> [server2] -- TCP Socket Sync --> [server1]
+┌────────────┐      HTTP JSON       ┌────────────┐
+│   VM-A     │ ───────────────────> │            │
+│   VM-B     │ ───────────────────> │  server1   │
+└────────────┘                      │ API 8001   │
+                                    │ TCP 9101   │
+                                    └─────┬──────┘
+                                          │
+                                          │ TCP Socket Sync
+                                          │ Length Header + JSON + Checksum
+                                          │
+                                    ┌─────▼──────┐
+┌────────────┐      HTTP JSON       │            │
+│   VM-C     │ ───────────────────> │  server2   │
+└────────────┘                      │ API 8002   │
+                                    │ TCP 9102   │
+                                    └────────────┘
 ```
 
-핵심 원칙:
-- 자판기와 서버 간은 `FastAPI + HTTP + JSON`
-- 서버와 서버 간은 `TCP 소켓 + 길이 헤더 + JSON + SHA-256 체크섬`
-- 동기화 단위는 전체 상태가 아니라 `이벤트(Event)`
-- 자판기 로컬 저장소는 Excel 유지
-- 서버 저장소는 현재 SQLite 기반
+기본 연결 구조:
 
----
-
-## 3. 기술 스택
-
-### 3.1 공통
-- Python 3.x
-
-### 3.2 자판기 로컬 애플리케이션
-- `openpyxl`: Excel 파일 읽기/쓰기
-- `PySide6`: GUI
-- `argparse`: CLI
-
-주요 파일:
-- `src/vending_machine/presentation/pyside_gui.py`
-- `src/vending_machine/presentation/cli.py`
-- `src/vending_machine/app/service.py`
-- `src/vending_machine/infra/excel_repository.py`
-
-### 3.3 자판기 -> 서버 통신
-- `FastAPI`: 서버 API 제공
-- `httpx`: 자판기 클라이언트가 서버 호출
-- `Pydantic`: 이벤트 / 명령 / ACK 스키마 검증
-- `JSON`: 통신 페이로드
-
-주요 파일:
-- `src/vending_machine/network/client.py`
-- `src/vending_machine/network/gateway.py`
-- `src/vending_machine/network/runtime.py`
-- `src/vending_machine/network/schemas.py`
-
-### 3.4 서버 저장소 및 조회
-- `SQLAlchemy`: ORM 및 세션 관리
-- 현재 실제 서버 DB: `SQLite`
-- 실행 DB 파일:
-  - `data/server/server1.db`
-  - `data/server/server2.db`
-
-주의:
-- 설계 목표는 `PostgreSQL` 입니다.
-- 현재 시연 및 개발 환경에서는 실행 편의를 위해 `SQLite` 를 사용합니다.
-- 즉 문서상 목표 저장소는 PostgreSQL, 실제 현재 동작 저장소는 SQLite입니다.
-
-주요 파일:
-- `src/vending_machine/server/db.py`
-- `src/vending_machine/server/models.py`
-- `src/vending_machine/server/service.py`
-
-### 3.5 서버 간 동기화
-- `socket`: TCP 소켓 통신
-- `struct`: 길이 헤더 처리
-- `hashlib.sha256`: 페이로드 체크섬 검증
-- `JSON`: 서버 간 이벤트 페이로드
-
-주요 파일:
-- `src/vending_machine/network/sync_protocol.py`
-- `src/vending_machine/server/sync_server.py`
-- `src/vending_machine/server/api.py`
-
-### 3.6 서버 관리자 UI
-- FastAPI가 직접 HTML 관리자 화면 제공
-- 한국어 UI
-- 날짜 필터
-- 자판기별 상세 페이지
-- 원격 관리 탭
-- 표 + 막대 그래프 + 원형 그래프
-
-주요 파일:
-- `src/vending_machine/server/admin_ui.py`
-
----
-
-## 4. 자판기 저장소 구조
-
-### 4.1 자판기 DB는 Excel
-자판기 쪽 저장소는 Excel 파일입니다. 각 자판기는 독립 워크북을 사용합니다.
-
-현재 주요 Excel 파일:
-- `data/vending_machine.xlsx`
-- `data/vending_machine_template.xlsx`
-- `data/vending_machine_gui_demo.xlsx`
-- `data/vending_machine_from_legacy.xlsx`
-- `data/vending_machine_vm_a.xlsx`
-- `data/vending_machine_vm_b.xlsx`
-- `data/vending_machine_vm_c.xlsx`
-
-### 4.2 자판기별 네트워크 큐 파일
-각 자판기는 독립 큐 파일을 가집니다.
-- `data/vending_machine_vm_a.network_queue.json`
-- `data/vending_machine_vm_a.network_queue.json.meta`
-- `data/vending_machine_vm_b.network_queue.json`
-- `data/vending_machine_vm_b.network_queue.json.meta`
-- `data/vending_machine_vm_c.network_queue.json`
-- `data/vending_machine_vm_c.network_queue.json.meta`
-
-이 큐 파일은 다음 역할을 합니다.
-- 서버 전송 전 이벤트 임시 저장
-- 네트워크 장애 시 재전송 대기
-- 이벤트 시퀀스 번호 추적
-
-### 4.3 자판기 Excel 시트
-기본 사용 시트:
-- `products`
-- `cash_inventory`
-- `machine_config`
-- `session_state`
-- `sales_log`
-- `cash_log`
-- `stock_log`
-- `audit_log`
-
-핵심 의미:
-- `products`: 상품 정보와 재고
-- `cash_inventory`: 자판기 보유 현금
-- `machine_config`: 자판기 설정, 서버 연결 정보
-- `session_state`: 현재 사용자 투입 세션
-- `sales_log`, `cash_log`, `stock_log`, `audit_log`: 이벤트 로그
-
----
-
-## 5. 서버 DB 구조
-
-### 5.1 현재 서버 DB
-현재 실제 실행 서버는 SQLite를 사용합니다.
-- `data/server/server1.db`
-- `data/server/server2.db`
-
-### 5.2 주요 테이블
-현재 핵심 테이블은 아래와 같습니다.
-- `machines`
-- `products`
-- `machine_products`
-- `machine_status`
-- `machine_cash_status`
-- `machine_events`
-- `sales_events`
-- `stock_events`
-- `cash_events`
-- `admin_actions`
-- `alerts`
-- `remote_commands`
-- `remote_command_ack`
-- `server_sync_log`
-- `server_health_log`
-
-### 5.3 테이블 역할
-- `machines`: 자판기 식별자, 담당 서버, 마지막 상태
-- `machine_products`: 자판기별 상품명, 가격, 재고, 임계치
-- `machine_events`: 모든 원본 이벤트 로그
-- `sales_events`: 판매 이벤트 집계용 로그
-- `stock_events`: 재고 변화 로그
-- `cash_events`: 현금 입출금 로그
-- `admin_actions`: 관리자 조작 이력
-- `alerts`: 저재고 / 품절 알림
-- `remote_commands`: 서버가 자판기에 보낸 원격 명령
-- `remote_command_ack`: 자판기의 명령 수행 ACK
-- `server_sync_log`: 서버 간 이벤트 동기화 결과
-
----
-
-## 6. 이벤트 기반 통신 구조
-
-### 6.1 자판기 -> 서버 이벤트 전송
-자판기에서 로컬 Excel 저장 후 서버로 전송되는 주요 이벤트:
-- `INSERT`
-- `SALE`
-- `REFUND`
-- `STOCK_SALE`
-- `STOCK_REFILL`
-- `STOCK_OUT_OF_STOCK`
-- `STOCK_MANUAL_ADJUST`
-- `ADMIN_PRODUCT_UPDATED`
-- `ADMIN_PRODUCT_REFILL_TO_MAX`
-- `ADMIN_PRODUCT_STOCK_ADJUSTED`
-- `ADMIN_INVENTORY_SYNC`
-- `ADMIN_CASH_REFILL_TO_MINIMUM`
-- `ADMIN_CASH_COLLECT`
-- `ADMIN_PASSWORD_CHANGED`
-- `REMOTE_PRODUCT_UPDATED`
-- `REMOTE_COMMAND_ACK`
-- `SERVER_REASSIGNED`
-- `ADMIN_SERVER_CONFIG_APPLIED`
-
-공통 필드:
-- `event_id`
-- `machine_id`
-- `server_id`
-- `event_type`
-- `occurred_at`
-- `sequence_no`
-- `sheet_name`
-- `payload`
-- `source`
-
-### 6.2 서버 간 동기화
-서버1과 서버2는 이벤트 단위로 동기화합니다.
-- 동기화 방식: TCP 소켓
-- 패킷 형식: 길이 헤더 + JSON 페이로드 + 체크섬
-- 응답: ACK
-- 상태 기록: `server_sync_log`
-
-즉 임의의 자판기가 어느 서버로 먼저 전송하더라도, 최종적으로 두 서버가 같은 이벤트를 가지도록 설계되어 있습니다.
-
----
-
-## 7. 원격 관리 기능
-
-### 7.1 로컬 관리자 기능
-자판기 현장에서 가능한 로컬 관리자 기능:
-- 재고 보충
-- 현금 회수
-- 현금 보충
-- 비밀번호 변경
-- 상품명 / 가격 / 최대 재고 / 슬롯 번호 변경
-- 재고 수동 조정
-
-### 7.2 서버 관리자 원격 기능
-서버 관리자 화면에서 가능한 원격 기능:
-- 특정 자판기의 특정 음료 이름 변경
-- 특정 자판기의 담당 서버 변경
-- 원격 명령 상태 확인
-
-원격 명령 방식:
-1. 서버 관리자 UI에서 명령 생성
-2. 서버 DB `remote_commands` 저장
-3. 자판기 네트워크 스레드가 주기적으로 명령 조회
-4. 자판기 로컬 Excel 반영
-5. 자판기가 서버로 ACK 전송
-6. 서버1 / 서버2가 해당 이력을 동기화
-
-관련 API:
-- `POST /api/v1/admin/machines/{machine_id}/products/{product_id}/rename`
-- `POST /api/v1/admin/machines/{machine_id}/reassign-server`
-- `GET /api/v1/machines/{machine_id}/remote-commands`
-- `POST /api/v1/machines/{machine_id}/remote-commands/{command_id}/ack`
-
----
-
-## 8. 멀티스레드 구조
-과제 요구사항을 만족하기 위해 멀티스레드가 코드에 명시적으로 사용됩니다.
-
-### 8.1 자판기 측 멀티스레드
-자판기 GUI는 최소 2개 흐름으로 동작합니다.
-- 메인 GUI / 판매 처리 흐름
-- 네트워크 동기화 및 원격 명령 수신 스레드
-
-주요 파일:
-- `src/vending_machine/network/worker.py`
-- `src/vending_machine/presentation/pyside_gui.py`
-
-네트워크 스레드 역할:
-- 이벤트 큐 flush
-- 서버 원격 명령 polling
-- 원격 명령 로컬 적용
-- ACK 재전송
-- 10초 간격 재고 스냅샷 동기화
-- 네트워크 실패 시 재시도
-
-### 8.2 서버 측 멀티스레드 근거
-서버 쪽에서도 멀티스레드 설명이 가능합니다.
-- FastAPI 요청 처리
-- TCP 동기화 수신 스레드
-
-주요 파일:
-- `src/vending_machine/server/sync_server.py`
-
----
-
-## 9. 서버 관리자 화면
-기본 접속 주소:
-- `http://127.0.0.1:8001/admin`
-- `http://127.0.0.1:8002/admin`
-
-현재 화면 구성:
-- `통합 현황`
-- `자판기별 상세`
-- `원격 관리`
-
-### 9.1 통합 현황
-- 자판기별 매출 비교
-- 상품 매출 비중
-- 자판기 상태 표
-- 자판기 일별 / 월별 매출
-- 상품 일별 / 월별 매출
-- 활성 알림
-- 최근 이벤트
-- 서버 동기화 상태
-
-### 9.2 자판기별 상세
-- 특정 자판기 상태
-- 상품 재고 상세
-- 해당 자판기 최근 이벤트
-- 해당 자판기 일별 / 월별 매출
-
-### 9.3 원격 관리
-- 음료 이름 원격 변경
-- 담당 서버 원격 변경
-- 원격 명령 상태 확인
-
-### 9.4 날짜 필터
-지원하는 기간 필터:
-- 오늘
-- 최근 7일
-- 최근 30일
-- 전체
-- 시작일 / 종료일 직접 지정
-
-현재 구현은 브라우저 로컬 날짜 기준으로 동작하도록 보정되어 있습니다.
-
----
-
-## 10. 알림 동작 방식
-
-### 10.1 알림 종류
-- `LOW_STOCK`: 저재고
-- `OUT_OF_STOCK`: 품절
-
-### 10.2 발생 조건
-- `OUT_OF_STOCK`: 재고가 `0`일 때
-- `LOW_STOCK`: 재고가 `1 이상`이고 `임계치 이하`일 때
-
-기본 임계치는 자판기 상품별 `low_stock_threshold` 값을 사용합니다.
-
-### 10.3 해제 조건
-재고를 다시 채우면 서버는 현재 `machine_products` 상태를 기준으로 알림을 다시 계산합니다.
-즉 다음 경로에서 알림 해제가 반영됩니다.
-- 재고 보충 이벤트 처리 시 즉시 재평가
-- 자판기 재고 스냅샷(`ADMIN_INVENTORY_SYNC`) 수신 시 재평가
-- 관리자 화면에서 알림 목록 / 자판기 재고 조회 시 현재 재고 기준 재계산
-
-이 로직 덕분에 `재고를 채웠는데도 계속 알림에 남아 있는 문제`를 줄이도록 보강했습니다.
-
----
-
-## 11. 이벤트 유형 한글화 및 색상 체계
-서버 관리자 화면에서는 원본 이벤트 코드를 그대로 노출하지 않고, 이해하기 쉬운 한국어 배지로 변환해 표시합니다.
-
-### 11.1 이벤트 유형 표
-| 원본 유형 | 관리자 화면 표시명 | 의미 |
+| 자판기 | 담당 서버 | API 주소 |
 | --- | --- | --- |
-| `INSERT` | 금액 투입 | 사용자가 돈을 넣음 |
-| `SALE` | 판매 완료 | 실제 구매 성공 |
-| `STOCK_SALE` | 재고 차감 | 판매로 인해 재고 감소 |
-| `REFUND` | 환불 | 사용자에게 환불 |
-| `DISPENSE_CHANGE` | 잔돈 배출 | 잔돈이 배출됨 |
-| `COLLECT` | 현금 회수 | 관리자 현금 수거 |
-| `REFILL_CASH` | 잔돈 보충 | 관리자 잔돈 보충 |
-| `STOCK_REFILL` | 재고 보충 | 재고를 채움 |
-| `STOCK_OUT_OF_STOCK` | 품절 처리 | 품절 상태 기록 |
-| `STOCK_MANUAL_ADJUST` | 재고 수동 조정 | 관리자 수동 재고 조정 |
-| `ADMIN_PRODUCT_UPDATED` | 로컬 상품 수정 | 자판기 로컬 관리자에서 상품 정보 수정 |
-| `REMOTE_PRODUCT_UPDATED` | 원격 상품 수정 | 서버 관리자에서 상품명 변경 명령 생성 |
-| `REMOTE_COMMAND_ACK` | 원격 명령 적용 | 자판기가 원격 명령을 적용하고 ACK 전송 |
-| `ADMIN_INVENTORY_SYNC` | 재고 동기화 | 자판기가 전체 상품/재고 스냅샷 전송 |
-| `ADMIN_PRODUCT_REFILL_TO_MAX` | 최대 재고 보충 | 관리자 최대치 재고 보충 기록 |
-| `ADMIN_PRODUCT_STOCK_ADJUSTED` | 재고 조정 기록 | 재고 수동 조정 감사 로그 |
-| `ADMIN_CASH_REFILL_TO_MINIMUM` | 잔돈 기준치 보충 | 최소 잔돈 기준까지 보충 |
-| `ADMIN_CASH_COLLECT` | 현금 수거 기록 | 현금 회수 감사 로그 |
-| `ADMIN_PASSWORD_CHANGED` | 관리자 비밀번호 변경 | 비밀번호 변경 기록 |
-| `ADMIN_SERVER_CONFIG_APPLIED` | 서버 설정 적용 | 자판기에서 서버 변경 적용 완료 |
-| `SERVER_REASSIGNED` | 서버 재할당 | 서버 관리자에서 담당 서버 변경 명령 생성 |
+| `VM-A` | `server1` | `http://127.0.0.1:8001` |
+| `VM-B` | `server1` | `http://127.0.0.1:8001` |
+| `VM-C` | `server2` | `http://127.0.0.1:8002` |
 
-### 11.2 원격 명령 유형 표
-| 원본 유형 | 관리자 화면 표시명 | 의미 |
+서버 포트:
+
+| 서버 | 관리자/API | TCP 동기화 |
 | --- | --- | --- |
-| `RENAME_PRODUCT` | 음료 이름 변경 | 특정 상품 이름 원격 변경 |
-| `REASSIGN_SERVER` | 담당 서버 변경 | 자판기 담당 서버 원격 변경 |
+| `server1` | `http://127.0.0.1:8001` | `127.0.0.1:9101` |
+| `server2` | `http://127.0.0.1:8002` | `127.0.0.1:9102` |
 
-### 11.3 색상 표
-| 색상 계열 | 적용 대상 | 의미 |
-| --- | --- | --- |
-| 초록 | `SALE`, `STOCK_REFILL`, `REFILL_CASH`, `ADMIN_PRODUCT_REFILL_TO_MAX`, `ADMIN_CASH_REFILL_TO_MINIMUM`, `REMOTE_COMMAND_ACK`, `ADMIN_SERVER_CONFIG_APPLIED` | 정상 처리 / 성공 반영 |
-| 노랑 | `REFUND`, `COLLECT`, `STOCK_MANUAL_ADJUST`, `ADMIN_PRODUCT_STOCK_ADJUSTED`, `ADMIN_CASH_COLLECT`, `ADMIN_PASSWORD_CHANGED`, `REMOTE_PRODUCT_UPDATED`, `SERVER_REASSIGNED`, 원격 명령 유형 | 관리자 조작 / 주의성 작업 |
-| 빨강 | `STOCK_OUT_OF_STOCK` | 품절 / 위험 상태 |
-| 기본색 | `INSERT`, `STOCK_SALE`, `DISPENSE_CHANGE`, `ADMIN_PRODUCT_UPDATED`, `ADMIN_INVENTORY_SYNC` | 정보성 흐름 |
+## 기술 스택
 
----
+| 영역 | 기술 |
+| --- | --- |
+| 언어 | Python 3.11 이상 |
+| GUI | PySide6 |
+| 로컬 저장소 | Excel, openpyxl |
+| 서버 API | FastAPI, Uvicorn |
+| HTTP 클라이언트 | httpx |
+| 데이터 검증 | Pydantic |
+| 서버 DB | SQLite, SQLAlchemy |
+| 서버 간 통신 | Python socket, TCP |
+| 패킷 처리 | struct, JSON, UTF-8 |
+| 무결성 검증 | hashlib.sha256 |
+| 테스트 | pytest |
 
-## 12. 주요 API 목록
+## 폴더 구조
 
-### 12.1 자판기 이벤트 수신
-- `POST /api/v1/machines/{machine_id}/events:batch`
+```text
+vending_machine_refactor/
+├─ data/
+│  ├─ server/
+│  │  ├─ server1.db
+│  │  └─ server2.db
+│  ├─ vending_machine_vm_a.xlsx
+│  ├─ vending_machine_vm_b.xlsx
+│  ├─ vending_machine_vm_c.xlsx
+│  └─ *.network_queue.json
+├─ scripts/
+│  ├─ bootstrap_three_machines.py
+│  └─ backfill_server_from_workbooks.py
+├─ src/vending_machine/
+│  ├─ app/
+│  ├─ domain/
+│  ├─ infra/
+│  ├─ network/
+│  │  ├─ client.py
+│  │  ├─ gateway.py
+│  │  ├─ queue.py
+│  │  ├─ runtime.py
+│  │  ├─ schemas.py
+│  │  ├─ sync_protocol.py
+│  │  └─ worker.py
+│  ├─ presentation/
+│  │  ├─ cli.py
+│  │  └─ pyside_gui.py
+│  └─ server/
+│     ├─ api.py
+│     ├─ admin_ui.py
+│     ├─ db.py
+│     ├─ models.py
+│     ├─ runner.py
+│     ├─ service.py
+│     └─ sync_server.py
+├─ tests/
+├─ run_network_servers.bat
+├─ run_server1.bat
+├─ run_server2.bat
+├─ run_vm_a_gui.bat
+├─ run_vm_b_gui.bat
+└─ run_vm_c_gui.bat
+```
 
-### 12.2 자판기 원격 명령
-- `GET /api/v1/machines/{machine_id}/remote-commands`
-- `POST /api/v1/machines/{machine_id}/remote-commands/{command_id}/ack`
+## 실행 전 준비
 
-### 12.3 관리자 조회 API
-- `GET /api/v1/admin/machines`
-- `GET /api/v1/admin/stats/machines`
-- `GET /api/v1/admin/stats/products`
-- `GET /api/v1/admin/stats/machines/daily`
-- `GET /api/v1/admin/stats/machines/monthly`
-- `GET /api/v1/admin/stats/products/daily`
-- `GET /api/v1/admin/stats/products/monthly`
-- `GET /api/v1/admin/alerts`
-- `GET /api/v1/admin/events/recent`
-- `GET /api/v1/admin/machines/{machine_id}/inventory`
-- `GET /api/v1/admin/sync-status`
-- `GET /api/v1/admin/remote-commands`
+### 1. 프로젝트 폴더 이동
 
-### 12.4 관리자 원격 제어 API
-- `POST /api/v1/admin/machines/{machine_id}/products/{product_id}/rename`
-- `POST /api/v1/admin/machines/{machine_id}/reassign-server`
-
----
-
-## 13. 실행 방법
-
-### 13.1 서버 실행
 ```powershell
-cd "C:\Users\dheod\Downloads\자판기 다시\vending-machine\vending_machine_refactor"
+cd "C:\Users\dheod\Documents\자판기 다시\vending-machine\vending_machine_refactor"
+```
+
+### 2. Python 버전 확인
+
+```powershell
+python --version
+```
+
+권장 버전은 Python 3.11 이상입니다.
+
+### 3. 패키지 설치
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+또는 개발 모드로 설치하려면:
+
+```powershell
+python -m pip install -e .
+```
+
+필요 패키지:
+
+```text
+openpyxl
+PySide6
+fastapi
+uvicorn
+httpx
+SQLAlchemy
+pydantic
+pytest
+```
+
+### 4. 자판기 3대 워크북 생성
+
+처음 실행 전 아래 명령으로 `VM-A`, `VM-B`, `VM-C`용 Excel 파일을 생성합니다.
+
+```powershell
+python scripts\bootstrap_three_machines.py
+```
+
+생성되는 주요 파일:
+
+```text
+data\vending_machine_vm_a.xlsx
+data\vending_machine_vm_b.xlsx
+data\vending_machine_vm_c.xlsx
+```
+
+## 실행 방법
+
+### 방법 A. 배치 파일로 실행
+
+가장 쉬운 방법입니다.
+
+#### 1. 서버 2대 실행
+
+```powershell
 .\run_network_servers.bat
 ```
 
-### 13.2 자판기 3대 GUI 실행
+또는 서버를 각각 따로 실행할 수 있습니다.
+
+```powershell
+.\run_server1.bat
+.\run_server2.bat
+```
+
+#### 2. 자판기 GUI 실행
+
+각 자판기 GUI를 별도 창으로 실행합니다.
+
 ```powershell
 .\run_vm_a_gui.bat
 .\run_vm_b_gui.bat
 .\run_vm_c_gui.bat
 ```
 
-### 13.3 CLI 테스트 예시
-```powershell
-python -m vending_machine.presentation.cli --workbook data\vending_machine_vm_a.xlsx insert --amount 500
-python -m vending_machine.presentation.cli --workbook data\vending_machine_vm_a.xlsx buy --product-id P002
+#### 3. 서버 관리자 화면 접속
+
+브라우저에서 아래 주소로 접속합니다.
+
+```text
+http://127.0.0.1:8001/admin
+http://127.0.0.1:8002/admin
 ```
 
----
+### 방법 B. 명령어로 직접 실행
 
-## 14. 현재 구현 상태 요약
-현재 기준으로 구현된 핵심 기능은 다음과 같습니다.
-- 자판기 3대 독립 워크북 분리
-- 자판기별 독립 큐 파일 분리
-- 자판기와 서버 간 FastAPI 이벤트 전송
-- 서버1 / 서버2 TCP 실시간 동기화
-- 서버 관리자 한국어 UI
-- 통합 현황 / 자판기별 상세 / 원격 관리 탭 분리
-- 날짜 필터, 표, 막대 그래프, 원형 그래프 제공
-- 로컬 관리자 음료 이름 변경 지원
-- 서버 관리자 원격 음료 이름 변경 지원
-- 서버 관리자 담당 서버 변경 지원
-- 자판기 네트워크 워커 스레드 추가
-- 원격 명령 큐 / ACK 구조 추가
-- 이벤트 유형 한국어 배지화
-- 원격 명령 유형 한국어 배지화
-- 알림 재계산 기반 해제 로직 보강
-- 자판기 스냅샷 기반 전체 재고 동기화
+#### server1 실행
 
-### 현재 실제 저장소 기준 정리
-- 자판기 저장소: Excel
-- 자판기와 서버 간: FastAPI + JSON
-- 서버 저장소: SQLite
-- 서버와 서버 간: TCP 소켓 + JSON + SHA-256 체크섬
-- 설계상 목표 서버 저장소: PostgreSQL
+```powershell
+python -m vending_machine.server.runner `
+  --server-id server1 `
+  --database-url sqlite:///./data/server/server1.db `
+  --peer-server-id server2 `
+  --peer-sync-host 127.0.0.1 `
+  --peer-sync-port 9102 `
+  --sync-host 127.0.0.1 `
+  --sync-port 9101 `
+  --host 127.0.0.1 `
+  --port 8001
+```
 
----
+#### server2 실행
 
-## 15. 유의사항 및 후속 확장
+```powershell
+python -m vending_machine.server.runner `
+  --server-id server2 `
+  --database-url sqlite:///./data/server/server2.db `
+  --peer-server-id server1 `
+  --peer-sync-host 127.0.0.1 `
+  --peer-sync-port 9101 `
+  --sync-host 127.0.0.1 `
+  --sync-port 9102 `
+  --host 127.0.0.1 `
+  --port 8002
+```
 
-### 15.1 현재 유의사항
-- 현재 서버 저장소는 SQLite 기반입니다. 운영형 확장 시 PostgreSQL 전환이 필요합니다.
-- 과거 복제 워크북의 오래된 이벤트 중 일부는 `event_id`가 겹칠 수 있어, 전 머신의 과거 이력을 100% 동일하게 재적재하려면 별도 마이그레이션이 필요합니다.
-- 관리자 화면 변경 사항은 서버 재시작 후 반영됩니다.
+#### VM-A GUI 실행
 
-### 15.2 후속 확장 포인트
+```powershell
+python -m vending_machine.presentation.pyside_gui data\vending_machine_vm_a.xlsx
+```
+
+#### VM-B GUI 실행
+
+```powershell
+python -m vending_machine.presentation.pyside_gui data\vending_machine_vm_b.xlsx
+```
+
+#### VM-C GUI 실행
+
+```powershell
+python -m vending_machine.presentation.pyside_gui data\vending_machine_vm_c.xlsx
+```
+
+## 시연 순서
+
+1. `run_network_servers.bat` 또는 `run_server1.bat`, `run_server2.bat`로 서버 2대를 실행합니다.
+2. `run_vm_a_gui.bat`, `run_vm_b_gui.bat`, `run_vm_c_gui.bat`로 자판기 3대를 실행합니다.
+3. 자판기에서 금액을 투입하고 상품을 구매합니다.
+4. `http://127.0.0.1:8001/admin`에 접속해 매출, 재고, 이벤트가 반영되는지 확인합니다.
+5. `http://127.0.0.1:8002/admin`에도 같은 이벤트가 동기화되는지 확인합니다.
+6. 관리자 화면의 원격 관리 탭에서 상품명을 변경합니다.
+7. 자판기 네트워크 워커가 명령을 가져가 로컬 Excel에 반영하고 ACK를 전송하는지 확인합니다.
+8. 담당 서버 변경 기능을 실행해 특정 자판기의 서버 연결 정보가 바뀌는지 확인합니다.
+
+## 주요 기능
+
+### 자판기 GUI
+
+- 상품 목록 표시
+- 현금 투입
+- 상품 구매
+- 잔돈 반환
+- 관리자 모드
+- 상품명/가격/재고/활성 상태 수정
+- 현금 보충/회수
+- 관리자 비밀번호 변경
+- 네트워크 워커 자동 실행
+
+### 서버 관리자 UI
+
+관리자 화면은 FastAPI 서버가 직접 제공합니다.
+
+```text
+http://127.0.0.1:8001/admin
+http://127.0.0.1:8002/admin
+```
+
+제공 화면:
+
+- 통합 현황
+- 자판기별 상세
+- 원격 관리
+
+확인 가능한 데이터:
+
+- 자판기별 현재 잔액
+- 자판기별 누적 현금
+- 상품별 재고
+- 일별/월별 자판기 매출
+- 일별/월별 상품 매출
+- 저재고/품절 알림
+- 최근 이벤트
+- 서버 동기화 상태
+- 원격 명령 이력
+
+### 원격 관리
+
+서버 관리자 화면에서 자판기에 명령을 보낼 수 있습니다.
+
+- 음료 이름 변경
+- 담당 서버 변경
+
+동작 흐름:
+
+```text
+관리자 UI에서 명령 생성
+-> 서버 DB remote_commands 저장
+-> 자판기 네트워크 워커가 주기적으로 명령 조회
+-> 자판기 Excel에 명령 적용
+-> 자판기가 ACK 이벤트 전송
+-> server1/server2에 동기화
+```
+
+## 네트워크 구현 상세
+
+### 자판기 -> 서버
+
+자판기는 로컬 작업을 먼저 Excel에 저장한 뒤 서버로 이벤트를 전송합니다.
+
+```text
+자판기 GUI/CLI
+-> DomainEvent 생성
+-> Excel 저장
+-> OutboundEventQueue 저장
+-> UI 즉시 반영
+-> 백그라운드 네트워크 워커가 FastAPI 서버로 HTTP POST
+-> 서버 ACK 수신 후 성공한 이벤트 큐에서 제거
+```
+
+구매/금액 투입/환불 같은 사용자 조작은 서버 응답을 기다리지 않습니다.  
+사용자 화면은 로컬 Excel 반영 직후 즉시 갱신되고, 서버 반영은 `MachineNetworkWorker`가 1초 주기로 처리합니다. 이 구조 덕분에 서버 간 동기화나 일시적인 네트워크 지연이 있어도 자판기 UI 반응이 느려지지 않습니다.
+
+관련 파일:
+
+- `src/vending_machine/network/client.py`
+- `src/vending_machine/network/gateway.py`
+- `src/vending_machine/network/queue.py`
+- `src/vending_machine/network/runtime.py`
+- `src/vending_machine/network/worker.py`
+
+### 서버 -> 서버 TCP 동기화
+
+서버 간 동기화는 직접 TCP 소켓으로 구현했습니다.
+
+패킷 형식:
+
+```text
+[4 bytes: body length][UTF-8 JSON body]
+```
+
+JSON 본문 예시:
+
+```json
+{
+  "packet_type": "EVENT_SYNC",
+  "source_server": "server1",
+  "target_server": "server2",
+  "event": {
+    "event_id": "SALE-001",
+    "machine_id": "VM-A",
+    "server_id": "server1",
+    "event_type": "SALE",
+    "occurred_at": "2026-05-12 14:00:00",
+    "sequence_no": 1,
+    "schema_version": "1",
+    "source": "machine",
+    "sheet_name": "sales_log",
+    "payload": {}
+  },
+  "checksum": "sha256..."
+}
+```
+
+보완된 안정성:
+
+- 요청과 응답 모두 길이 헤더 사용
+- `_recv_exact()`로 부분 수신 처리
+- 최대 패킷 크기 `1MB` 제한
+- SHA-256 checksum 검증
+- checksum 실패 시 실패 ACK 반환
+- 클라이언트 소켓 timeout 적용
+- 접속 클라이언트별 스레드 처리
+- SQLite 동시 쓰기 충돌 방지를 위한 DB 적용 락
+
+관련 파일:
+
+- `src/vending_machine/network/sync_protocol.py`
+- `src/vending_machine/server/sync_server.py`
+- `src/vending_machine/server/service.py`
+
+## 서버 DB 테이블
+
+주요 테이블:
+
+| 테이블 | 역할 |
+| --- | --- |
+| `machines` | 자판기 기본 정보, 담당 서버 |
+| `products` | 상품 마스터 |
+| `machine_products` | 자판기별 상품/재고 |
+| `machine_status` | 자판기 현재 상태 |
+| `machine_cash_status` | 자판기 현금 상태 |
+| `machine_events` | 모든 원본 이벤트 |
+| `sales_events` | 판매 이벤트 |
+| `stock_events` | 재고 이벤트 |
+| `cash_events` | 현금 이벤트 |
+| `admin_actions` | 관리자 작업 이력 |
+| `alerts` | 저재고/품절 알림 |
+| `remote_commands` | 원격 명령 |
+| `remote_command_ack` | 원격 명령 ACK |
+| `server_sync_log` | 서버 간 동기화 결과 |
+| `server_health_log` | 서버 상태 기록 |
+
+## API 목록
+
+### 자판기 API
+
+| Method | Path | 설명 |
+| --- | --- | --- |
+| `POST` | `/api/v1/machines/{machine_id}/events:batch` | 자판기 이벤트 일괄 수신 |
+| `GET` | `/api/v1/machines/{machine_id}/remote-commands` | 자판기 원격 명령 조회 |
+| `POST` | `/api/v1/machines/{machine_id}/remote-commands/{command_id}/ack` | 원격 명령 결과 ACK |
+
+### 관리자 조회 API
+
+| Method | Path | 설명 |
+| --- | --- | --- |
+| `GET` | `/api/v1/health` | 서버 상태 확인 |
+| `GET` | `/api/v1/admin/machines` | 자판기 목록/상태 |
+| `GET` | `/api/v1/admin/alerts` | 활성 알림 |
+| `GET` | `/api/v1/admin/stats/machines` | 자판기별 매출 통계 |
+| `GET` | `/api/v1/admin/stats/products` | 상품별 매출 통계 |
+| `GET` | `/api/v1/admin/stats/machines/daily` | 자판기 일별 통계 |
+| `GET` | `/api/v1/admin/stats/machines/monthly` | 자판기 월별 통계 |
+| `GET` | `/api/v1/admin/stats/products/daily` | 상품 일별 통계 |
+| `GET` | `/api/v1/admin/stats/products/monthly` | 상품 월별 통계 |
+| `GET` | `/api/v1/admin/machines/{machine_id}/inventory` | 자판기별 재고 |
+| `GET` | `/api/v1/admin/events/recent` | 최근 이벤트 |
+| `GET` | `/api/v1/admin/sync-status` | 서버 동기화 상태 |
+| `GET` | `/api/v1/admin/remote-commands` | 원격 명령 이력 |
+
+### 관리자 제어 API
+
+| Method | Path | 설명 |
+| --- | --- | --- |
+| `POST` | `/api/v1/admin/machines/{machine_id}/products/{product_id}/rename` | 상품명 원격 변경 |
+| `POST` | `/api/v1/admin/machines/{machine_id}/reassign-server` | 담당 서버 원격 변경 |
+
+## CLI 사용 예시
+
+GUI 없이 CLI로도 자판기 기능을 테스트할 수 있습니다.
+
+```powershell
+python -m vending_machine.presentation.cli --workbook data\vending_machine_vm_a.xlsx insert --amount 500
+python -m vending_machine.presentation.cli --workbook data\vending_machine_vm_a.xlsx buy --product-id P001
+python -m vending_machine.presentation.cli --workbook data\vending_machine_vm_a.xlsx refund
+```
+
+## 테스트
+
+전체 테스트 실행:
+
+```powershell
+python -m pytest
+```
+
+현재 검증 상태:
+
+```text
+16 passed
+```
+
+네트워크 관련 테스트:
+
+```powershell
+python -m pytest tests\test_sync_server.py tests\test_network_gateway.py
+```
+
+검증 항목:
+
+- TCP 동기화 서버가 이벤트를 수신하고 저장하는지
+- checksum 실패 시 실패 ACK를 반환하는지
+- 응답도 길이 헤더 방식으로 읽히는지
+- 여러 클라이언트가 동시에 접속해도 처리되는지
+- 자판기 이벤트 전송 실패 시 큐에 남는지
+
+## 포트폴리오 관점의 구현 포인트
+
+### 1. 단순 소켓 예제가 아니라 실제 도메인 이벤트를 전송
+
+문자열 echo 서버가 아니라 자판기 판매/재고/관리자 작업 이벤트를 구조화된 JSON으로 전송합니다.
+
+### 2. TCP 메시지 경계 문제 해결
+
+TCP는 바이트 스트림이므로 메시지 경계가 없습니다.  
+이를 해결하기 위해 고정 길이 헤더에 본문 길이를 넣고, 수신자는 해당 길이만큼 정확히 읽습니다.
+
+### 3. 서버 간 데이터 무결성 검증
+
+이벤트 본문 기준 SHA-256 checksum을 계산하고 수신 서버에서 검증합니다.
+
+### 4. 멀티스레드 TCP 서버
+
+서버는 accept 루프를 유지하면서 각 클라이언트 연결을 별도 스레드에서 처리합니다.
+
+### 5. 장애 대응 큐
+
+자판기는 서버 전송 실패 시 이벤트를 `.network_queue.json`에 남기고, 네트워크 워커가 이후 다시 전송합니다.
+
+### 6. 로컬 저장과 서버 동기화 분리
+
+자판기는 네트워크가 실패해도 Excel 저장은 유지합니다.  
+즉, 로컬 동작과 서버 동기화가 분리되어 있습니다.
+
+### 7. UI 반응성 최적화
+
+구매 버튼을 누를 때 서버 통신을 기다리지 않고 로컬 저장과 큐 적재까지만 즉시 수행합니다.  
+서버 전송, 서버 DB 반영, 서버 간 TCP 동기화는 백그라운드 워커가 처리하므로 사용자는 버튼 입력 직후 바로 결과를 확인할 수 있습니다.
+
+## 현재 한계와 확장 방향
+
+현재 프로젝트는 과제/시연 환경에 맞춰 SQLite와 로컬 실행을 기준으로 구성되어 있습니다.
+
+확장 가능 방향:
+
 - SQLite -> PostgreSQL 전환
-- 다중 서버 레지스트리 구조
-- 서버 3대 이상 확장
-- 서버 관리자에서 더 많은 원격 제어 기능 제공
-- 알림 메시지 푸시 방식 고도화
-- React 프론트엔드 분리
+- TCP 서버 스레드풀 적용
+- 서버 3대 이상 동기화 구조
+- 서버 레지스트리 기반 peer 관리
+- 관리자 UI를 React 등 별도 프론트엔드로 분리
+- 인증/권한 기능 추가
+- Docker Compose 실행 환경 구성
+- 운영 로그/모니터링 추가
+
+## 실행 문제 해결
+
+### 패키지를 찾을 수 없다는 오류
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+또는:
+
+```powershell
+python -m pip install -e .
+```
+
+### 한글이 깨질 때
+
+PowerShell에서 아래 환경 변수를 설정한 뒤 실행합니다.
+
+```powershell
+$env:PYTHONUTF8="1"
+$env:PYTHONIOENCODING="utf-8"
+```
+
+배치 파일에는 위 설정이 포함되어 있습니다.
+
+### 포트가 이미 사용 중일 때
+
+기본 포트는 `8001`, `8002`, `9101`, `9102`입니다.  
+이미 사용 중이면 실행 명령에서 `--port`, `--sync-port` 값을 바꿔 실행합니다.
+
+### 자판기 파일이 없을 때
+
+```powershell
+python scripts\bootstrap_three_machines.py
+```
+
+## 라이선스
+
+학습 및 포트폴리오 목적의 자판기 네트워크 프로그래밍 프로젝트입니다.

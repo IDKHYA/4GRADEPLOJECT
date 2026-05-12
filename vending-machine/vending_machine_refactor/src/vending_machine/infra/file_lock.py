@@ -76,7 +76,7 @@ class FileLock(AbstractContextManager["FileLock"]):
         except PermissionError:
             return False
         except OSError:
-            return False
+            return True
         return False
 
     def _remove_stale_lock(self) -> None:

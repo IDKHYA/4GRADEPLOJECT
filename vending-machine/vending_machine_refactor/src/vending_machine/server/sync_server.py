@@ -1,21 +1,29 @@
 ﻿from __future__ import annotations
 
-import json
 import socket
 import threading
 
 from vending_machine.network.schemas import SyncAck
-from vending_machine.network.sync_protocol import calculate_checksum, read_sync_packet
+from vending_machine.network.sync_protocol import (
+    build_json_message,
+    build_sync_packet,
+    calculate_checksum,
+    read_sync_ack,
+    read_sync_packet,
+)
 from vending_machine.server.service import ServerIntegrationService
 
 
 class EventSyncServer:
-    def __init__(self, service: ServerIntegrationService, host: str, port: int):
+    def __init__(self, service: ServerIntegrationService, host: str, port: int, client_timeout: float = 3.0):
         self.service = service
         self.host = host
         self.port = port
+        self.client_timeout = client_timeout
         self._server_socket: socket.socket | None = None
         self._thread: threading.Thread | None = None
+        self._client_threads: set[threading.Thread] = set()
+        self._lock = threading.Lock()
         self._stop = threading.Event()
 
     def start(self) -> None:
@@ -38,6 +46,10 @@ class EventSyncServer:
                 pass
         if self._thread:
             self._thread.join(timeout=1.0)
+        with self._lock:
+            client_threads = list(self._client_threads)
+        for thread in client_threads:
+            thread.join(timeout=1.0)
 
     def _serve_forever(self) -> None:
         assert self._server_socket is not None
@@ -46,8 +58,20 @@ class EventSyncServer:
                 client, _ = self._server_socket.accept()
             except OSError:
                 break
+            client.settimeout(self.client_timeout)
+            thread = threading.Thread(target=self._handle_client_and_cleanup, args=(client,), daemon=True)
+            with self._lock:
+                self._client_threads.add(thread)
+            thread.start()
+
+    def _handle_client_and_cleanup(self, client: socket.socket) -> None:
+        try:
             with client:
                 self._handle_client(client)
+        finally:
+            current = threading.current_thread()
+            with self._lock:
+                self._client_threads.discard(current)
 
     def _handle_client(self, client: socket.socket) -> None:
         try:
@@ -60,7 +84,7 @@ class EventSyncServer:
             response = SyncAck(ack=True, event_id=packet.event.event_id, duplicated=duplicated)
         except Exception as exc:
             response = SyncAck(ack=False, event_id="", duplicated=False, message=str(exc))
-        client.sendall(json.dumps(response.model_dump(), ensure_ascii=False).encode("utf-8"))
+        client.sendall(build_json_message(response))
 
 
 class EventSyncClient:
@@ -71,7 +95,6 @@ class EventSyncClient:
 
     def send(self, source_server: str, target_server: str, event) -> SyncAck:
         from vending_machine.network.schemas import ServerSyncPacket
-        from vending_machine.network.sync_protocol import build_sync_packet
 
         checksum = calculate_checksum(event.model_dump_json().encode("utf-8"))
         packet = ServerSyncPacket(
@@ -81,6 +104,6 @@ class EventSyncClient:
             checksum=checksum,
         )
         with socket.create_connection((self.host, self.port), timeout=self.timeout) as sock:
+            sock.settimeout(self.timeout)
             sock.sendall(build_sync_packet(packet))
-            raw = sock.recv(65535)
-        return SyncAck.model_validate(json.loads(raw.decode("utf-8")))
+            return read_sync_ack(sock)

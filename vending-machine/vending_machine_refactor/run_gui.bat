@@ -40,6 +40,7 @@ if not defined PYTHON_EXE (
 
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
+set "PYTHONPATH=%~dp0src;%PYTHONPATH%"
 
 "%PYTHON_EXE%" "%~dp0run_gui.py"
 if errorlevel 1 (

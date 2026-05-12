@@ -19,10 +19,12 @@ if not defined PYTHON_EXE (
 
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
+set "PYTHONPATH=%~dp0src;%PYTHONPATH%"
 if not exist "%~dp0data\server" mkdir "%~dp0data\server"
-"%PYTHON_EXE%" -c "import fastapi, sqlalchemy, uvicorn, httpx" >nul 2>&1
+"%PYTHON_EXE%" -c "import vending_machine, fastapi, sqlalchemy, uvicorn, httpx" >nul 2>&1
 if errorlevel 1 (
-    echo [ERROR] Missing server packages: fastapi, sqlalchemy, uvicorn, httpx
+    echo [ERROR] Missing server packages or local src path.
+    echo         Required: vending_machine, fastapi, sqlalchemy, uvicorn, httpx
     pause
     exit /b 1
 )

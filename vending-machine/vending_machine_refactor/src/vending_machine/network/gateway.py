@@ -25,11 +25,14 @@ class MachineNetworkGateway:
         return cls(config=config, queue=OutboundEventQueue(queue_path))
 
     def publish_domain_events(self, events: Iterable[DomainEvent]) -> None:
+        self.enqueue_domain_events(events)
+        self.flush_pending()
+
+    def enqueue_domain_events(self, events: Iterable[DomainEvent]) -> None:
         envelopes = [self._to_envelope(event) for event in events]
         if not envelopes:
             return
         self.queue.append(envelopes)
-        self.flush_pending()
 
     def flush_pending(self) -> None:
         pending = self.queue.list_events()

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from threading import RLock
 from typing import Any
 
 from sqlalchemy import func, select
@@ -41,20 +42,22 @@ class ServerIntegrationService:
     def __init__(self, settings: ServerSettings):
         self.settings = settings
         self.engine, self.session_factory = build_session_factory(settings.database_url)
+        self._write_lock = RLock()
         Base.metadata.create_all(self.engine)
 
     def apply_events(self, events: list[MachineEventEnvelope], trigger_sync: bool = True) -> EventBatchAck:
         accepted: list[str] = []
         duplicated: list[str] = []
         failed: list[str] = []
-        with session_scope(self.session_factory) as session:
-            for event in events:
-                existing = session.get(MachineEvent, event.event_id)
-                if existing:
-                    duplicated.append(event.event_id)
-                    continue
-                self._apply_single_event(session, event)
-                accepted.append(event.event_id)
+        with self._write_lock:
+            with session_scope(self.session_factory) as session:
+                for event in events:
+                    existing = session.get(MachineEvent, event.event_id)
+                    if existing:
+                        duplicated.append(event.event_id)
+                        continue
+                    self._apply_single_event(session, event)
+                    accepted.append(event.event_id)
         return EventBatchAck(
             accepted_event_ids=accepted,
             duplicated_event_ids=duplicated,
@@ -654,7 +657,7 @@ class ServerIntegrationService:
                 payload=payload,
                 issued_at=_parse_dt(str(payload.get('issued_at'))),
                 updated_at=occurred_at,
-                last_message='?? ??',
+                last_message='명령 대기',
             )
             session.add(row)
             return
