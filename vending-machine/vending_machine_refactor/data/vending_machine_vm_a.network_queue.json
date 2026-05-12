@@ -1,0 +1,81 @@
+[
+  {
+    "event_id": "SNAPSHOT-VM-A-387404182",
+    "machine_id": "VM-A",
+    "server_id": "server1",
+    "event_type": "ADMIN_INVENTORY_SYNC",
+    "occurred_at": "2026-04-20 15:39:03",
+    "sequence_no": 25,
+    "schema_version": "1",
+    "source": "machine",
+    "sheet_name": "audit_log",
+    "payload": {
+      "audit_id": "SNAPSHOT-VM-A-387404182",
+      "event_at": "2026-04-20 15:39:03",
+      "actor": "VM-A",
+      "action": "INVENTORY_SYNC",
+      "target": "machine_snapshot",
+      "detail": "inventory snapshot sync",
+      "inventory": [
+        {
+          "product_id": "P001",
+          "product_name": "샘물",
+          "price": 480,
+          "stock": 16,
+          "max_stock": 20,
+          "active": true,
+          "low_stock_threshold": 2
+        },
+        {
+          "product_id": "P002",
+          "product_name": "커피",
+          "price": 500,
+          "stock": 17,
+          "max_stock": 20,
+          "active": true,
+          "low_stock_threshold": 2
+        },
+        {
+          "product_id": "P003",
+          "product_name": "이온음료",
+          "price": 550,
+          "stock": 20,
+          "max_stock": 20,
+          "active": true,
+          "low_stock_threshold": 2
+        },
+        {
+          "product_id": "P004",
+          "product_name": "고급커피",
+          "price": 700,
+          "stock": 19,
+          "max_stock": 20,
+          "active": true,
+          "low_stock_threshold": 2
+        },
+        {
+          "product_id": "P005",
+          "product_name": "탄산음료",
+          "price": 750,
+          "stock": 20,
+          "max_stock": 20,
+          "active": true,
+          "low_stock_threshold": 2
+        },
+        {
+          "product_id": "P006",
+          "product_name": "특화음료",
+          "price": 800,
+          "stock": 20,
+          "max_stock": 20,
+          "active": true,
+          "low_stock_threshold": 2
+        }
+      ],
+      "config": {
+        "server_id": "server1",
+        "server_api_base_url": "http://127.0.0.1:8001"
+      }
+    }
+  }
+]

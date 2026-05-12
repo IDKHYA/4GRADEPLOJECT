@@ -79,5 +79,8 @@ def _resolve_event_type(event: DomainEvent) -> str:
     if event.sheet_name == "stock_log":
         return f"STOCK_{str(event.payload.get('event_type', 'UPDATE')).upper()}"
     if event.sheet_name == "audit_log":
-        return f"ADMIN_{str(event.payload.get('action', 'AUDIT')).upper()}"
+        action = str(event.payload.get("action", "AUDIT")).upper()
+        if action in {"REMOTE_PRODUCT_UPDATED", "SERVER_REASSIGNED", "REMOTE_COMMAND_ACK"}:
+            return action
+        return f"ADMIN_{action}"
     return event.sheet_name.upper()

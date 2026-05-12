@@ -66,6 +66,7 @@ from vending_machine.app.service import VendingMachineService
 from vending_machine.domain.models import VALID_DENOMINATIONS
 from vending_machine.infra.excel_repository import ExcelMachineRepository
 from vending_machine.network.runtime import commit_local_and_publish
+from vending_machine.network.worker import MachineNetworkWorker
 
 
 DENOMS = list(VALID_DENOMINATIONS)
@@ -1466,6 +1467,20 @@ class VendingMachineWindow(QMainWindow):
         self.setStyleSheet("QMainWindow{background:#A7D5FF;} QWidget{font-family:'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR';}")
         self._build_ui()
         self.refresh_view()
+        self.network_worker = MachineNetworkWorker(workbook_path)
+        self.network_worker.start()
+        self.refresh_timer = QTimer(self)
+        self.refresh_timer.timeout.connect(self.refresh_view)
+        self.refresh_timer.start(2500)
+
+    def closeEvent(self, event):
+        if hasattr(self, "refresh_timer"):
+            self.refresh_timer.stop()
+        worker = getattr(self, "network_worker", None)
+        if worker is not None:
+            worker.stop()
+            worker.join(timeout=2.0)
+        super().closeEvent(event)
 
     def _build_ui(self):
         central = QWidget()
@@ -1741,6 +1756,21 @@ class SketchVendingMachineWindow(QMainWindow):
         )
         self._build_ui()
         self.refresh_view()
+        self.network_worker = MachineNetworkWorker(workbook_path)
+        self.network_worker.start()
+        self.refresh_timer = QTimer(self)
+        self.refresh_timer.timeout.connect(self.refresh_view)
+        self.refresh_timer.start(2500)
+
+    def closeEvent(self, event):
+        if hasattr(self, "refresh_timer"):
+            self.refresh_timer.stop()
+        worker = getattr(self, "network_worker", None)
+        if worker is not None:
+            worker.stop()
+            worker.join(timeout=2.0)
+        super().closeEvent(event)
+
 
     def _build_ui(self):
         central = QWidget()
@@ -2019,8 +2049,15 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(argv or sys.argv[1:])
     if argv:
         workbook = Path(argv[0])
-        if not workbook.is_absolute():
-            workbook = _PROJECT_ROOT / "data" / workbook
+        if workbook.is_absolute():
+            workbook = workbook.resolve()
+        else:
+            direct = (_PROJECT_ROOT / workbook).resolve()
+            under_data = (_PROJECT_ROOT / "data" / workbook).resolve()
+            if direct.exists():
+                workbook = direct
+            else:
+                workbook = under_data
     else:
         workbook = _find_workbook()
     return run(workbook)

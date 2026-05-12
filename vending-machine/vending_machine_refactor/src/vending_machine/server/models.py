@@ -163,6 +163,32 @@ class ServerSyncLog(Base):
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=datetime.utcnow, nullable=False)
 
 
+class RemoteCommand(Base):
+    __tablename__ = "remote_commands"
+
+    command_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    machine_id: Mapped[str] = mapped_column(ForeignKey("machines.machine_id"), nullable=False)
+    command_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING")
+    payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), nullable=False)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=datetime.utcnow, nullable=False)
+    last_message: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class RemoteCommandAck(Base):
+    __tablename__ = "remote_command_ack"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    command_id: Mapped[str] = mapped_column(ForeignKey("remote_commands.command_id"), nullable=False)
+    machine_id: Mapped[str] = mapped_column(ForeignKey("machines.machine_id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    message: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    acked_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=datetime.utcnow, nullable=False)
+
+
 class ServerHealthLog(Base):
     __tablename__ = "server_health_log"
 

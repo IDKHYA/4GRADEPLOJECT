@@ -345,6 +345,8 @@ class VendingMachineService:
         image_path: str | None = None,
         slot_no: int | None = None,
         actor: str = "admin",
+        action: str = "PRODUCT_UPDATED",
+        extra_payload: dict | None = None,
     ) -> list[DomainEvent]:
         product = self.state.get_product(product_id)
         before = {
@@ -395,10 +397,47 @@ class VendingMachineService:
         return [
             self._audit_event(
                 actor=actor,
-                action="PRODUCT_UPDATED",
+                action=action,
                 target=product.product_id,
                 detail=", ".join(f"{k}:{v[0]}->{v[1]}" for k, v in changed.items()),
-                extra_payload={"changes": changed},
+                extra_payload={"changes": changed, **(extra_payload or {})},
+            )
+        ]
+
+    def reassign_server(
+        self,
+        new_server_id: str,
+        new_server_api_base_url: str,
+        *,
+        actor: str = "admin",
+        action: str = "SERVER_REASSIGNED",
+        extra_payload: dict | None = None,
+    ) -> list[DomainEvent]:
+        current_server_id = self.state.config.get("server_id", "")
+        current_api_base_url = self.state.config.get("server_api_base_url", "")
+        cleaned_server_id = new_server_id.strip()
+        cleaned_api_base_url = new_server_api_base_url.strip().rstrip("/")
+        if not cleaned_server_id:
+            raise ValueError("server_id? ??? ? ????.")
+        if not cleaned_api_base_url:
+            raise ValueError("server_api_base_url? ??? ? ????.")
+        changed = {}
+        if current_server_id != cleaned_server_id:
+            changed["server_id"] = (current_server_id, cleaned_server_id)
+        if current_api_base_url != cleaned_api_base_url:
+            changed["server_api_base_url"] = (current_api_base_url, cleaned_api_base_url)
+        if not changed:
+            return []
+
+        self.state.config["server_id"] = cleaned_server_id
+        self.state.config["server_api_base_url"] = cleaned_api_base_url
+        return [
+            self._audit_event(
+                actor=actor,
+                action=action,
+                target="machine_config",
+                detail=", ".join(f"{k}:{v[0]}->{v[1]}" for k, v in changed.items()),
+                extra_payload={"changes": changed, **(extra_payload or {})},
             )
         ]
 
